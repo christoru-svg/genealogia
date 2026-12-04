@@ -2,6 +2,7 @@ import { firebaseConfig, ROOT_ID, ADMIN_NAME } from './firebase-config.js';
 import { createStore } from './store.js';
 import { T, getLang, setLang } from './i18n.js';
 import * as M from './model.js';
+import * as B from './board.js';
 
 const $ = s => document.querySelector(s);
 const main = $('#main');
@@ -13,6 +14,11 @@ const codeParam = (new URLSearchParams(location.search).get('code') || '').toUpp
 let lang = getLang(), t = T(lang);
 let store, S, D = { P: {}, kids: {}, g: {} };
 let dirty = false, lastRoute = '', query = '', onlyMissing = false, installEvt = null;
+// Affichage préféré de l'arbre (liste ou tableau blanc) et position de la toile.
+let treeView = (() => { try { return localStorage.getItem('treeView') === 'board' ? 'board' : 'list'; } catch (_) { return 'list'; } })();
+const boardView = { k: 1, x: 0, y: 0, set: false };
+let boardL = null;
+const treeHref = () => treeView === 'board' ? '#/board' : '#/';
 
 /* ---------- utilitaires ---------- */
 function toast(msg) {
@@ -118,17 +124,43 @@ function card(id) {
     <span class="nm">${esc(nm)}</span>${rl ? `<span class="rl">${esc(rl)}</span>` : ''}<span class="bd">${esc(bornLine(p))}</span>
     <span class="badge${miss.length ? '' : ' ok'}">${esc(miss.length ? t('missingN', miss.length) : t('complete'))}</span></a>`;
 }
-function viewHome() {
+function viewHome(todo) {
   const ids = Object.keys(D.P);
   if (!ids.length) return `<p class="empty">${esc(t('emptyTree', ADMIN_NAME))}</p>${S.isAdmin ? `<p><a class="btn" href="#/admin">${t('importTitle')}</a></p>` : ''}`;
   const total = ids.length, miss = ids.reduce((a, id) => a + M.missing(D.P[id]).length, 0);
   const gens = M.ordered(D.P, D.g);
-  return `<section class="intro"><p class="lead">${esc(t('intro', ADMIN_NAME))}</p>
-    <div class="figs"><div><b>${total}</b><span>${t('people')}</span></div><div><b>${miss}</b><span>${t('toFind')}</span></div></div></section>
+  const head = todo
+    ? `<h1 class="title">${t('tabTodo')}</h1><p class="lead">${esc(t('todoLead', miss))}</p>`
+    : `<section class="intro"><p class="lead">${esc(t('intro', ADMIN_NAME))}</p>
+    <div class="figs"><div><b>${total}</b><span>${t('people')}</span></div><div><b>${miss}</b><span>${t('toFind')}</span></div></div></section>${viewSwitch('list')}`;
+  return `${head}
   <div class="filters"><input id="q" type="search" placeholder="${t('search')}" aria-label="${t('search')}" value="${esc(query)}">
-    <label class="tg"><input type="checkbox" id="om"${onlyMissing ? ' checked' : ''}> ${t('onlyMissing')}</label></div>
+    ${todo ? '' : `<label class="tg"><input type="checkbox" id="om"${onlyMissing ? ' checked' : ''}> ${t('onlyMissing')}</label>`}</div>
   ${gens.map((G, i) => `<section class="gen"><h2>${esc(t('gen', i + 1))}</h2><div class="grid">${G.ids.map(card).join('')}</div></section>`).join('')}
   <p class="empty" id="noRes" hidden>${t('noResult')}</p>`;
+}
+function viewSwitch(cur) {
+  const a = (k, h, l) => `<a href="${h}"${cur === k ? ' aria-current="page"' : ''}>${t(l)}</a>`;
+  return `<nav class="vsw" aria-label="${t('viewAs')}">${a('list', '#/', 'viewList')}${a('board', '#/board', 'viewBoard')}</nav>`;
+}
+function viewBoard() {
+  if (!Object.keys(D.P).length) return viewHome(false);
+  const L = boardL = B.layout(D.P, D.g, D.kids), root = D.P[ROOT_ID] ? ROOT_ID : null;
+  const node = id => {
+    const p = D.P[id], m = M.missing(p).length;
+    return `<a class="node${p.first ? '' : ' ph'}${m ? ' miss' : ''}${id === root ? ' me' : ''}${p.sex ? ' s-' + p.sex : ''}" href="#/p/${enc(id)}" style="left:${L.x[id]}px;top:${L.y[id]}px" draggable="false">
+      <span class="nm">${esc(nameOf(id))}</span><span class="bd">${esc(bornLine(p))}</span>${m ? `<b class="mc" title="${esc(t('missingN', m))}">${m}</b>` : ''}</a>`;
+  };
+  const paths = (list, cls) => list.map(l => `<path class="${cls}${l.ex ? ' ex' : ''}" d="${l.d}"/>`).join('');
+  return `<section class="board" tabindex="0" aria-label="${t('viewBoard')}">
+    <div class="stage" style="width:${L.width}px;height:${L.height}px">
+      <svg width="${L.width}" height="${L.height}" aria-hidden="true">${paths(L.families, 'kid')}${paths(L.loose, 'sib')}${paths(L.couples, 'cpl')}</svg>
+      ${L.rows.map((R, i) => `<span class="glab" style="top:${R.y}px">${esc(t('gen', i + 1))}</span>`).join('')}
+      ${Object.keys(L.x).map(node).join('')}
+    </div>
+    <div class="btools">${viewSwitch('board')}<span class="zm"><button class="mini" data-z="out" aria-label="${t('zoomOut')}">−</button><button class="mini" data-z="in" aria-label="${t('zoomIn')}">+</button><button class="mini" data-z="fit">${t('fit')}</button></span></div>
+    <p class="bhint">${esc(t('boardHint'))}</p>
+  </section>`;
 }
 function chips(label, list) {
   if (!list.length) return '';
@@ -139,10 +171,10 @@ function chips(label, list) {
 }
 function viewPerson(id) {
   const p = D.P[id];
-  if (!p) return `<a class="back" href="#/">${t('back')}</a><p class="empty">${t('notFound')}</p>`;
+  if (!p) return `<a class="back" href="${treeHref()}">${t('back')}</a><p class="empty">${t('notFound')}</p>`;
   const r = M.relatives(D.P, id, D.kids), miss = M.missing(p);
   const pend = S.suggestions.filter(s => s.status === 'pending' && (s.personId === id || s.of === id));
-  return `<a class="back" href="#/">${t('back')}</a>
+  return `<a class="back" href="${treeHref()}">${t('back')}</a>
   <header class="phead"><h1>${esc(nameOf(id))}</h1><p class="lead">${esc(bornLine(p))}</p>${p.note ? `<p>${esc(p.note)}</p>` : ''}</header>
   <div class="cols">
     <div class="side">${chips(t('parents'), r.parents)}${chips(t('spouses'), r.spouses)}${chips(t('siblings'), r.siblings)}${chips(t('children'), r.children)}
@@ -158,7 +190,7 @@ function viewPerson(id) {
   </div>`;
 }
 function viewAdd(id) {
-  if (!D.P[id]) return `<a class="back" href="#/">${t('back')}</a><p class="empty">${t('notFound')}</p>`;
+  if (!D.P[id]) return `<a class="back" href="${treeHref()}">${t('back')}</a><p class="empty">${t('notFound')}</p>`;
   const r = M.relatives(D.P, id, D.kids);
   const rels = M.RELATIONS.filter(x => !(x === 'parent' && r.parents.length >= 2));
   return `<a class="back" href="#/p/${enc(id)}">${esc(t('backTo', nameOf(id)))}</a>
@@ -208,10 +240,20 @@ function renderTop() {
   const inside = S && (S.isAdmin || S.member);
   const r = route().name;
   const pending = S ? S.suggestions.filter(s => s.status === 'pending').length : 0;
-  const tabs = !inside ? [] : [['home', 'tabTree', '#/'], S.isAdmin ? ['admin', 'tabAdmin', '#/admin'] : ['mine', 'tabMine', '#/mine']];
-  const cur = r === 'p' || r === 'add' ? 'home' : r;
-  $('#nav').innerHTML = tabs.map(([k, l, h]) => `<a href="${h}"${cur === k ? ' aria-current="page"' : ''}>${t(l)}${k === 'admin' && pending ? ` <b class="count">${pending}</b>` : ''}</a>`).join('');
+  const tabs = !inside ? [] : [['home', 'tabTree', treeHref()], ['todo', 'tabTodo', '#/todo'], S.isAdmin ? ['admin', 'tabAdmin', '#/admin'] : ['mine', 'tabMine', '#/mine']];
+  const cur = r === 'p' || r === 'add' || r === 'board' ? 'home' : r;
+  const link = (k, l, h, icon) => `<a href="${h}"${cur === k ? ' aria-current="page"' : ''}>${icon ? `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>` : ''}<span>${t(l)}</span>${k === 'admin' && pending ? ` <b class="count">${pending}</b>` : ''}</a>`;
+  $('#nav').innerHTML = tabs.map(([k, l, h]) => link(k, l, h, false)).join('');
+  $('#tabbar').innerHTML = tabs.map(([k, l, h]) => link(k, l, h, true)).join('');
+  document.body.classList.toggle('has-tabs', tabs.length > 0);
 }
+// Icônes de la barre d'onglets (mobile), dessinées au trait.
+const ICONS = {
+  home: '<path d="M12 3.5a5 5 0 0 0-4.8 6.3A4 4 0 0 0 8 17.5h8a4 4 0 0 0 .8-7.7A5 5 0 0 0 12 3.5Z"/><path d="M12 17.5v3.5M9 21h6"/>',
+  todo: '<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3Z"/><path d="m14.5 7.5 3 3"/>',
+  mine: '<path d="M4 13h4l1.5 3h5L16 13h4"/><path d="M5.5 5h13L20 13v6H4v-6Z"/>',
+  admin: '<path d="M12 3 4.5 6v5.5c0 4.4 3.2 8.2 7.5 9.5 4.3-1.3 7.5-5.1 7.5-9.5V6Z"/><path d="m8.8 12 2.2 2.2 4.3-4.4"/>'
+};
 function renderBanner() {
   let h = '';
   if (S.mode === 'demo') h += `<div class="demo"><span>${t('demo')}</span><span class="seg">${t('demoAs')} <button data-role="admin" aria-pressed="${S.isAdmin}">${t('demoAdmin')}</button><button data-role="cousin" aria-pressed="${!S.isAdmin}">${t('demoCousin')}</button></span><button class="link" data-reset>${t('resetDemo')}</button></div>`;
@@ -234,20 +276,31 @@ function render(force) {
   else if (r.name === 'p') html = viewPerson(r.id);
   else if (r.name === 'add') html = viewAdd(r.id);
   else if (r.name === 'mine') html = viewMine();
+  else if (r.name === 'board') html = viewBoard();
   else if (r.name === 'admin' && S.isAdmin) html = viewAdmin();
-  else html = viewHome();
+  else html = viewHome(r.name === 'todo');
+  if (inside && (r.name === 'home' || r.name === 'board')) setTreeView(r.name === 'board' ? 'board' : 'list');
+  document.body.classList.toggle('on-board', inside && r.name === 'board');
   main.innerHTML = html;
-  if (r.name === 'home' || !inside) applyFilter();
+  const wrap = $('.board');
+  if (wrap) { B.size(wrap); B.mount(wrap, boardView, boardL, D.P[ROOT_ID] ? ROOT_ID : null); }
+  if (r.name === 'home' || r.name === 'todo' || !inside) applyFilter();
   const rel = $('#a_rel');
   if (rel) toggleCo();
 }
+function setTreeView(v) {
+  if (v === treeView) return;
+  treeView = v;
+  try { localStorage.setItem('treeView', v); } catch (_) { }
+  renderTop();
+}
 function applyFilter() {
-  const q = norm(query.trim());
+  const q = norm(query.trim()), needMissing = onlyMissing || route().name === 'todo';
   let any = false;
   document.querySelectorAll('.gen').forEach(sec => {
     let vis = 0;
     sec.querySelectorAll('.card').forEach(c => {
-      const ok = (!q || c.dataset.q.includes(q)) && (!onlyMissing || +c.dataset.m > 0);
+      const ok = (!q || c.dataset.q.includes(q)) && (!needMissing || +c.dataset.m > 0);
       c.hidden = !ok;
       if (ok) vis++;
     });
@@ -374,6 +427,7 @@ main.addEventListener('change', e => {
   if (e.target.id === 'importFile') doImport(e.target.files[0]);
 });
 window.addEventListener('hashchange', () => { render(true); window.scrollTo(0, 0); });
+window.addEventListener('resize', () => { const w = $('.board'); if (w) B.size(w); });
 window.addEventListener('online', () => S && renderBanner());
 window.addEventListener('offline', () => S && renderBanner());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => { });

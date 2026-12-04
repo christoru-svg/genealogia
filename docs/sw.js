@@ -1,8 +1,8 @@
 // Service worker : l'app s'ouvre même hors ligne.
 // Fichiers de l'app : réseau d'abord (pour recevoir les mises à jour), cache en secours.
 // SDK Firebase et polices : cache d'abord. Les appels à Firestore et à l'authentification ne passent pas par ici.
-const CACHE = 'albero-v3';
-const SHELL = ['./', './index.html', './styles.css', './app.js', './store.js', './model.js', './i18n.js', './firebase-config.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = 'albero-v5';
+const SHELL = ['./', './index.html', './styles.css', './app.js', './store.js', './model.js', './board.js', './i18n.js', './firebase-config.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

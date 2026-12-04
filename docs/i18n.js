@@ -9,7 +9,8 @@ const D = {
     gen: n => `${n}ª generazione`,
     missingN: n => n === 1 ? '1 da completare' : `${n} da completare`,
     complete: 'Completa',
-    tabTree: 'Albero', tabMine: 'Le mie proposte', tabAdmin: 'Gestione',
+    tabTree: 'Albero', tabTodo: 'Da completare', tabMine: 'Le mie proposte', tabAdmin: 'Gestione',
+    todoLead: n => `Mancano ancora ${n} informazioni. Tocca una persona se sai qualcosa di lei.`,
     joinTitle: 'Entra nell’albero di famiglia',
     joinHelp: a => `Scrivi il codice che ti ha mandato ${a} e il tuo nome, così sapremo chi ha aggiunto cosa.`,
     codeLabel: 'Codice famiglia', nameLabel: 'Il tuo nome e cognome', joinBtn: 'Entra',
@@ -54,6 +55,8 @@ const D = {
     signOut: 'Esci',
     demo: 'Modalità demo: i dati restano su questo dispositivo.', demoAs: 'Vedi come', demoAdmin: 'Amministratore', demoCousin: 'Cugino', resetDemo: 'Ricomincia la demo',
     loading: 'Caricamento…', offline: 'Sei offline. Le proposte partiranno appena torni online.',
+    viewAs: 'Vista', viewList: 'Elenco', viewBoard: 'Lavagna', zoomIn: 'Ingrandisci', zoomOut: 'Riduci', fit: 'Vedi tutto',
+    boardHint: 'Trascina per spostarti. Pizzica, o Ctrl + rotella, per lo zoom.',
     install: 'Installa l’app', error: 'Qualcosa è andato storto. Riprova.', notFound: 'Persona non trovata.'
   },
   fr: {
@@ -65,7 +68,8 @@ const D = {
     gen: n => n === 1 ? '1re génération' : `${n}e génération`,
     missingN: n => n === 1 ? '1 à compléter' : `${n} à compléter`,
     complete: 'Complète',
-    tabTree: 'Arbre', tabMine: 'Mes propositions', tabAdmin: 'Gestion',
+    tabTree: 'Arbre', tabTodo: 'À compléter', tabMine: 'Mes propositions', tabAdmin: 'Gestion',
+    todoLead: n => `Il manque encore ${n} informations. Touche une personne si tu sais quelque chose sur elle.`,
     joinTitle: 'Rejoindre l’arbre de famille',
     joinHelp: a => `Écris le code envoyé par ${a} et ton nom, pour qu’on sache qui a ajouté quoi.`,
     codeLabel: 'Code famille', nameLabel: 'Ton prénom et ton nom', joinBtn: 'Entrer',
@@ -110,6 +114,8 @@ const D = {
     signOut: 'Se déconnecter',
     demo: 'Mode démo : les données restent sur cet appareil.', demoAs: 'Voir en tant que', demoAdmin: 'Administrateur', demoCousin: 'Cousin', resetDemo: 'Recommencer la démo',
     loading: 'Chargement…', offline: 'Hors ligne. Les propositions partiront dès le retour du réseau.',
+    viewAs: 'Affichage', viewList: 'Liste', viewBoard: 'Tableau blanc', zoomIn: 'Zoomer', zoomOut: 'Dézoomer', fit: 'Tout voir',
+    boardHint: 'Fais glisser pour te déplacer. Pince, ou Ctrl + molette, pour zoomer.',
     install: 'Installer l’app', error: 'Un problème est survenu. Réessaie.', notFound: 'Personne introuvable.'
   }
 };

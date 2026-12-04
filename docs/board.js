@@ -1,0 +1,253 @@
+// Vue « tableau blanc » : l'arbre dessiné sur une toile qu'on déplace et qu'on zoome.
+import { ordered } from './model.js';
+
+export const CW = 176, CH = 70;          // taille d'une carte
+const GAP_SP = 26, GAP = 44, ROW = CH + 100, LABEL = 150;
+
+const spouseIds = p => (p.spouses || []).map(s => s.id);
+const isCouple = (P, a, b) => spouseIds(P[a]).includes(b) || spouseIds(P[b]).includes(a);
+
+// Dans une génération, met les conjoints côte à côte. Une personne avec deux conjoints est placée entre eux.
+function groupCouples(P, ids) {
+  const inRow = new Set(ids), done = new Set(), out = [];
+  const n = id => spouseIds(P[id]).filter(x => inRow.has(x)).length;
+  for (const id of ids) {
+    if (done.has(id)) continue;
+    const comp = [], st = [id];
+    done.add(id);
+    while (st.length) {
+      const a = st.pop();
+      comp.push(a);
+      for (const s of spouseIds(P[a])) if (inRow.has(s) && !done.has(s)) { done.add(s); st.push(s); }
+    }
+    comp.sort((a, b) => ids.indexOf(a) - ids.indexOf(b));
+    const hub = comp.reduce((h, a) => n(a) > n(h) ? a : h, comp[0]);
+    if (n(hub) >= 2) { const o = comp.filter(a => a !== hub); out.push(o[0], hub, ...o.slice(1)); }
+    else out.push(...comp);
+  }
+  return out;
+}
+
+// Frère ou sœur sans parents dans l'arbre et sans conjoint : placé à côté de son frère ou de sa sœur, hors du couple.
+function besideSiblings(P, ids) {
+  const out = [...ids];
+  for (const id of ids) {
+    const p = P[id];
+    if ((p.parents || []).some(x => P[x]) || spouseIds(p).some(x => out.includes(x))) continue;
+    const sib = [...(p.siblings || []), ...ids.filter(o => (P[o].siblings || []).includes(id))].find(x => x !== id && out.includes(x));
+    if (!sib) continue;
+    out.splice(out.indexOf(id), 1);
+    const j = out.indexOf(sib), right = out[j + 1] && isCouple(P, sib, out[j + 1]);
+    out.splice(right ? j : j + 1, 0, id);
+  }
+  return out;
+}
+
+// Positions les plus proches des positions voulues, sans chevauchement et sans changer l'ordre (régression isotone).
+function place(want, offs) {
+  const blocks = [];
+  want.forEach((w, i) => {
+    blocks.push({ s: w - offs[i], n: 1 });
+    while (blocks.length > 1 && blocks.at(-2).s / blocks.at(-2).n > blocks.at(-1).s / blocks.at(-1).n) {
+      const b = blocks.pop();
+      blocks.at(-1).s += b.s;
+      blocks.at(-1).n += b.n;
+    }
+  });
+  const out = [];
+  for (const b of blocks) for (let k = 0; k < b.n; k++) out.push(b.s / b.n + offs[out.length]);
+  return out;
+}
+
+export function layout(P, g, kids) {
+  const rows = ordered(P, g).map(R => ({ gen: R.gen, ids: besideSiblings(P, groupCouples(P, R.ids)) }));
+  const x = {}, y = {};
+  const offs = rows.map(R => {
+    let c = 0;
+    return R.ids.map((id, i) => (i ? (c += CW + (isCouple(P, R.ids[i - 1], id) ? GAP_SP : GAP)) : 0));
+  });
+  rows.forEach((R, ri) => R.ids.forEach((id, i) => { x[id] = offs[ri][i]; y[id] = ri * ROW; }));
+  const parentsOf = id => (P[id].parents || []).filter(p => x[p] !== undefined);
+  // Frères et sœurs notés sans parents communs, dans les deux sens.
+  const sibs = {};
+  for (const id in P) for (const s of P[id].siblings || []) if (P[s]) { (sibs[id] ||= []).push(s); (sibs[s] ||= []).push(id); }
+  const kidsOf = id => (kids[id] || []).filter(k => x[k] !== undefined);
+  const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+  const sweep = (ri, anchor) => {
+    const R = rows[ri], want = {};
+    R.ids.forEach(id => { const a = anchor(id); if (a.length) want[id] = mean(a.map(v => x[v])); });
+    // Sans repère (par ex. un conjoint venu d'une autre famille) : suit son conjoint, ou son frère ou sa sœur.
+    for (let pass = 0; pass < 3; pass++) R.ids.forEach(id => {
+      if (want[id] !== undefined) return;
+      const s = [...spouseIds(P[id]), ...(sibs[id] || [])].find(v => want[v] !== undefined);
+      if (s) want[id] = want[s];
+    });
+    R.ids.forEach(id => { if (want[id] === undefined) want[id] = x[id]; });
+    place(R.ids.map(id => want[id]), offs[ri]).forEach((v, i) => { x[R.ids[i]] = v; });
+  };
+  for (let it = 0; it < 8; it++) {
+    for (let ri = 1; ri < rows.length; ri++) sweep(ri, parentsOf);
+    for (let ri = rows.length - 2; ri >= 0; ri--) sweep(ri, kidsOf);
+  }
+  for (let ri = 1; ri < rows.length; ri++) sweep(ri, parentsOf);
+
+  const minX = Math.min(...Object.values(x));
+  for (const id in x) x[id] += LABEL - minX;
+  const width = Math.max(...Object.values(x)) + CW, height = rows.length * ROW - (ROW - CH);
+
+  // Traits : couples, puis enfants rattachés au milieu du couple (ou au parent seul).
+  const cx = id => x[id] + CW / 2, mid = y => y + CH / 2;
+  const couples = [], families = [], loose = [];
+  rows.forEach(R => R.ids.forEach((a, i) => {
+    for (const s of P[a].spouses || []) {
+      const b = s.id;
+      if (y[b] !== y[a] || R.ids.indexOf(b) < i) continue;
+      const adj = R.ids.indexOf(b) === i + 1;
+      const d = adj
+        ? `M${x[a] + CW} ${mid(y[a])}H${x[b]}`
+        : `M${cx(a)} ${y[a]}C${cx(a)} ${y[a] - 34} ${cx(b)} ${y[b] - 34} ${cx(b)} ${y[b]}`;
+      couples.push({ d, ex: s.kind === 'ex' || (P[b].spouses || []).some(t => t.id === a && t.kind === 'ex') });
+    }
+  }));
+  const fam = {};
+  for (const id in x) {
+    const ps = parentsOf(id).sort();
+    if (ps.length) (fam[ps.join('|')] ||= { ps, kids: [] }).kids.push(id);
+  }
+  for (const { ps, kids: ks } of Object.values(fam)) {
+    const [a, b] = ps;
+    const coupled = b && y[a] === y[b] && isCouple(P, a, b);
+    const ox = b ? (coupled && Math.abs(x[a] - x[b]) <= CW + GAP_SP + 1 ? (x[a] < x[b] ? x[a] + CW + x[b] : x[b] + CW + x[a]) / 2 : (cx(a) + cx(b)) / 2) : cx(a);
+    const oy = b ? mid(Math.max(y[a], y[b])) : y[a] + CH;
+    const ky = Math.min(...ks.map(k => y[k])), busY = ky - (ROW - CH) / 2;
+    const xs = ks.map(cx).concat(ox);
+    let d = `M${ox} ${oy}V${busY}M${Math.min(...xs)} ${busY}H${Math.max(...xs)}`;
+    ks.forEach(k => { d += `M${cx(k)} ${busY}V${y[k]}`; });
+    families.push({ d });
+  }
+  // Frères et sœurs dont les parents ne sont pas dans l'arbre : accolade pointillée au-dessus.
+  const seen = new Set();
+  for (const id in x) {
+    const sib = (P[id].siblings || []).filter(s => x[s] !== undefined && y[s] === y[id]);
+    if (!sib.length || seen.has(id)) continue;
+    const grp = [id, ...sib];
+    grp.forEach(s => seen.add(s));
+    const top = y[id] - 22, xs = grp.map(cx);
+    let d = `M${Math.min(...xs)} ${top}H${Math.max(...xs)}`;
+    grp.forEach(s => { d += `M${cx(s)} ${top}V${y[s]}`; });
+    loose.push({ d });
+  }
+  return { x, y, rows: rows.map((R, i) => ({ gen: R.gen, y: i * ROW })), couples, families, loose, width, height };
+}
+
+/* ---------- déplacement et zoom ---------- */
+const clampK = k => Math.min(2.5, Math.max(0.15, k));
+
+export function mount(wrap, view, L, focusId) {
+  const stage = wrap.querySelector('.stage');
+  const apply = () => {
+    stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
+    let grid = 24 * view.k;
+    while (grid < 14) grid *= 2;
+    wrap.style.backgroundSize = `${grid}px ${grid}px`;
+    wrap.style.backgroundPosition = `${view.x}px ${view.y}px`;
+  };
+  const box = () => wrap.getBoundingClientRect();
+  const zoomAt = (px, py, f) => {
+    const k = clampK(view.k * f);
+    view.x = px - (px - view.x) * k / view.k;
+    view.y = py - (py - view.y) * k / view.k;
+    view.k = k;
+    apply();
+  };
+  const fit = () => {
+    const r = box(), pad = 24;
+    view.k = clampK(Math.min(1, (r.width - pad * 2) / L.width, (r.height - pad * 2) / L.height));
+    view.x = (r.width - L.width * view.k) / 2;
+    view.y = (r.height - L.height * view.k) / 2;
+    apply();
+  };
+  const center = id => {
+    const r = box();
+    view.k = 0.8;
+    view.x = r.width / 2 - (L.x[id] + CW / 2) * view.k;
+    view.y = r.height / 2 - (L.y[id] + CH / 2) * view.k;
+    apply();
+  };
+  // Première ouverture : tout l'arbre s'il reste lisible, sinon centré sur la personne de référence.
+  if (!view.set) {
+    fit();
+    if (view.k < 0.5 && focusId && L.x[focusId] !== undefined) center(focusId);
+    view.set = true;
+  } else apply();
+
+  const pts = new Map();
+  let moved = false, startPt = null;
+  wrap.addEventListener('pointerdown', e => {
+    if (e.target.closest('.btools') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) { moved = false; startPt = { x: e.clientX, y: e.clientY }; }
+    wrap.classList.add('touched');
+  });
+  wrap.addEventListener('pointermove', e => {
+    const prev = pts.get(e.pointerId);
+    if (!prev) return;
+    const cur = { x: e.clientX, y: e.clientY };
+    if (pts.size === 1) {
+      if (!moved && Math.hypot(cur.x - startPt.x, cur.y - startPt.y) > 6) {
+        moved = true;
+        wrap.setPointerCapture(e.pointerId);
+        wrap.classList.add('drag');
+      }
+      if (moved) { view.x += cur.x - prev.x; view.y += cur.y - prev.y; apply(); }
+    } else if (pts.size === 2) {
+      moved = true;
+      const other = [...pts.entries()].find(([id]) => id !== e.pointerId)[1];
+      const r = box();
+      const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(cur.x - other.x, cur.y - other.y);
+      const m0 = { x: (prev.x + other.x) / 2 - r.left, y: (prev.y + other.y) / 2 - r.top };
+      const m1 = { x: (cur.x + other.x) / 2 - r.left, y: (cur.y + other.y) / 2 - r.top };
+      view.x += m1.x - m0.x;
+      view.y += m1.y - m0.y;
+      if (d0 > 0) zoomAt(m1.x, m1.y, d1 / d0); else apply();
+    }
+    pts.set(e.pointerId, cur);
+  });
+  const end = e => { pts.delete(e.pointerId); if (!pts.size) wrap.classList.remove('drag'); };
+  wrap.addEventListener('pointerup', end);
+  wrap.addEventListener('pointercancel', end);
+  // Après un glissement, on n'ouvre pas la fiche sous le doigt.
+  wrap.addEventListener('click', e => { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
+  // Pavé tactile : deux doigts pour se déplacer, pincer (ou Ctrl + molette) pour zoomer.
+  wrap.addEventListener('wheel', e => {
+    e.preventDefault();
+    const r = box();
+    if (e.ctrlKey || e.metaKey) zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.01));
+    else { view.x -= e.deltaX; view.y -= e.deltaY; apply(); }
+  }, { passive: false });
+  wrap.addEventListener('keydown', e => {
+    if (e.target !== wrap) return;
+    const r = box(), step = 60, keys = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
+    if (keys[e.key]) { view.x += keys[e.key][0]; view.y += keys[e.key][1]; apply(); }
+    else if (e.key === '+' || e.key === '=') zoomAt(r.width / 2, r.height / 2, 1.25);
+    else if (e.key === '-') zoomAt(r.width / 2, r.height / 2, 0.8);
+    else if (e.key === '0') fit();
+    else return;
+    e.preventDefault();
+  });
+  wrap.querySelector('.btools').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const r = box();
+    if (b.dataset.z === 'in') zoomAt(r.width / 2, r.height / 2, 1.3);
+    if (b.dataset.z === 'out') zoomAt(r.width / 2, r.height / 2, 1 / 1.3);
+    if (b.dataset.z === 'fit') fit();
+  });
+}
+
+// Hauteur de la toile : tout l'écran sous l'en-tête, au-dessus de la barre d'onglets.
+export function size(wrap) {
+  const bar = document.getElementById('tabbar');
+  const below = bar && getComputedStyle(bar).display !== 'none' ? bar.offsetHeight : 0;
+  wrap.style.height = Math.max(320, innerHeight - wrap.getBoundingClientRect().top - window.scrollY - below) + 'px';
+}
