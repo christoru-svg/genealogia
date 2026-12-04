@@ -1,0 +1,146 @@
+// Logique de l'arbre, sans dépendance : relations, générations, ordre, champs manquants, ajouts.
+export const FIELDS = ['first', 'last', 'marriedLast', 'sex', 'birth', 'birthPlace', 'death', 'deathPlace', 'note'];
+export const RELATIONS = ['child', 'spouse', 'ex', 'parent', 'sibling'];
+
+export function childrenIndex(P) {
+  const kids = {};
+  for (const [id, p] of Object.entries(P)) for (const par of p.parents || []) (kids[par] ||= []).push(id);
+  for (const k in kids) kids[k].sort((a, b) => (P[a].order ?? 0) - (P[b].order ?? 0));
+  return kids;
+}
+
+export function relatives(P, id, kids) {
+  const p = P[id] || {};
+  const parents = (p.parents || []).filter(x => P[x]);
+  const children = (kids[id] || []).filter(x => P[x]);
+  const spouses = (p.spouses || []).filter(s => P[s.id]);
+  const sib = new Set();
+  for (const par of parents) for (const k of kids[par] || []) if (k !== id) sib.add(k);
+  for (const s of p.siblings || []) if (P[s]) sib.add(s);
+  return { parents, children, spouses, siblings: [...sib] };
+}
+
+export function generations(P, root, kids) {
+  const g = {};
+  if (!P[root]) return g;
+  const q = [root];
+  g[root] = 0;
+  while (q.length) {
+    const id = q.shift();
+    const r = relatives(P, id, kids);
+    const push = (x, v) => { if (g[x] === undefined) { g[x] = v; q.push(x); } };
+    r.parents.forEach(x => push(x, g[id] - 1));
+    r.children.forEach(x => push(x, g[id] + 1));
+    r.spouses.forEach(s => push(s.id, g[id]));
+    r.siblings.forEach(x => push(x, g[id]));
+  }
+  for (const id in P) if (g[id] === undefined) g[id] = 0;
+  return g;
+}
+
+// Personnes groupées par génération, couples et fratries côte à côte.
+export function ordered(P, g) {
+  const gens = [...new Set(Object.values(g))].sort((a, b) => a - b);
+  const pos = {};
+  return gens.map(gen => {
+    const ids = Object.keys(P).filter(id => g[id] === gen);
+    const key = {};
+    ids.forEach(id => {
+      const ps = (P[id].parents || []).filter(x => pos[x] !== undefined);
+      if (ps.length) key[id] = ps.reduce((a, x) => a + pos[x], 0) / ps.length + (P[id].order ?? 0) * 1e-6;
+    });
+    for (let pass = 0; pass < 3; pass++) ids.forEach(id => {
+      if (key[id] !== undefined) return;
+      const p = P[id];
+      const sp = (p.spouses || []).map(s => s.id).find(x => key[x] !== undefined);
+      if (sp) { key[id] = key[sp] + 1e-4; return; }
+      const sb = (p.siblings || []).find(x => key[x] !== undefined);
+      if (sb) key[id] = key[sb] + 2e-4;
+    });
+    ids.forEach(id => { if (key[id] === undefined) key[id] = 1e6 + (P[id].order ?? 0); });
+    ids.sort((a, b) => key[a] - key[b]);
+    ids.forEach((id, i) => { pos[id] = i; });
+    return { gen, ids };
+  });
+}
+
+export function missing(p) {
+  const m = [];
+  if (!p.first) m.push('first');
+  if (!p.last) m.push('last');
+  if (!p.birth) m.push('birth');
+  if (!p.birthPlace) m.push('birthPlace');
+  (p.check || []).forEach(c => m.push('check:' + c));
+  return m;
+}
+
+export function editPatch(p, fields) {
+  return { ...fields, check: (p.check || []).filter(c => !(c in fields)) };
+}
+
+export function newId(fields) {
+  const base = String(fields.first || 'p').toLowerCase().normalize('NFD').replace(/[^a-z]/g, '').slice(0, 12) || 'p';
+  return base + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+// Prépare l'ajout d'un proche : nouvelle fiche + mises à jour des fiches liées.
+export function planAdd(P, s, id) {
+  const of = P[s.of];
+  if (!of) throw new Error('missing person');
+  const np = { first: '', last: '', parents: [], spouses: [], siblings: [], check: [], ...s.fields, order: 1000 + Object.keys(P).length };
+  const updates = [];
+  if (s.relation === 'child') {
+    np.parents = [s.of, s.coParent].filter(x => x && P[x]);
+  } else if (s.relation === 'spouse' || s.relation === 'ex') {
+    const kind = s.relation === 'ex' ? 'ex' : 'married';
+    np.spouses = [{ id: s.of, kind }];
+    updates.push({ id: s.of, patch: { spouses: [...(of.spouses || []), { id, kind }] } });
+  } else if (s.relation === 'parent') {
+    updates.push({ id: s.of, patch: { parents: [...(of.parents || []), id].slice(0, 2) } });
+  } else if (s.relation === 'sibling') {
+    if ((of.parents || []).length) np.parents = [...of.parents];
+    else {
+      np.siblings = [s.of];
+      updates.push({ id: s.of, patch: { siblings: [...(of.siblings || []), id] } });
+    }
+  }
+  return { np, updates };
+}
+
+export function randomCode() {
+  const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const b = new Uint32Array(8);
+  crypto.getRandomValues(b);
+  return [...b].map(x => A[x % A.length]).join('');
+}
+
+// Transforme la liste du fichier famiglia.json en fiches prêtes à enregistrer.
+export function fromList(list) {
+  if (!Array.isArray(list)) throw new Error('format');
+  const out = {};
+  list.forEach((p, i) => {
+    if (!p || typeof p.id !== 'string' || !/^[\w-]{1,40}$/.test(p.id)) throw new Error('format');
+    const { id, ...rest } = p;
+    const keep = {};
+    for (const k of FIELDS) if (typeof rest[k] === 'string') keep[k] = rest[k].slice(0, k === 'note' ? 1000 : 120);
+    out[id] = {
+      first: '', last: '', ...keep,
+      parents: (rest.parents || []).filter(x => typeof x === 'string'),
+      spouses: (rest.spouses || []).map(s => ({ id: String(s.id), kind: s.kind === 'ex' ? 'ex' : 'married' })),
+      siblings: (rest.siblings || []).filter(x => typeof x === 'string'),
+      check: (rest.check || []).filter(x => FIELDS.includes(x)),
+      order: i
+    };
+  });
+  return out;
+}
+
+export const SAMPLE = [
+  { id: 'anna', first: 'Anna', last: 'Esempio', sex: 'f', birth: '1950', birthPlace: 'Lucca', spouses: [{ id: 'luca' }] },
+  { id: 'luca', first: 'Luca', last: 'Esempio', sex: 'm', spouses: [{ id: 'anna' }] },
+  { id: 'marco', first: 'Marco', last: 'Esempio', sex: 'm', birth: '1980', parents: ['anna', 'luca'] }
+];
+
+export function clean(o) {
+  return JSON.parse(JSON.stringify(o));
+}

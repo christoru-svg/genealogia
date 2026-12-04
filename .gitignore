@@ -1,0 +1,8 @@
+# Données de la famille : ne jamais les publier dans le dépôt
+dati/
+*.json.bak
+
+.firebase/
+firebase-debug.log
+.DS_Store
+.claude/

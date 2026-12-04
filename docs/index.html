@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>La nostra famiglia</title>
+<meta name="description" content="Albero di famiglia da completare insieme.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#17598f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Famiglia">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="#/"><img src="icons/icon.svg" alt="" width="34" height="34"><span><b id="brand">La nostra famiglia</b><small id="sub"></small></span></a>
+    <div class="right">
+      <button id="install" class="pill" hidden></button>
+      <div class="lang" role="group" aria-label="Lingua / Langue">
+        <button class="pill" data-lang="it">IT</button><button class="pill" data-lang="fr">FR</button>
+      </div>
+    </div>
+  </div>
+  <nav id="nav" aria-label="Menu"></nav>
+</header>
+<div id="banner"></div>
+<main id="main"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

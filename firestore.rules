@@ -1,0 +1,54 @@
+rules_version = '2';
+
+// Qui peut faire quoi :
+// - l'administrateur (document admins/{uid}) lit et modifie tout ;
+// - un membre (entré avec un code d'invitation valide) lit l'arbre et envoie des propositions ;
+// - personne d'autre ne lit rien.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function isMember() { return signedIn() && exists(/databases/$(database)/documents/members/$(request.auth.uid)); }
+    function shortText(v, n) { return v is string && v.size() <= n; }
+
+    match /admins/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /invites/{code} {
+      allow read, write: if isAdmin();
+    }
+
+    match /members/{uid} {
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'code', 'joinedAt'])
+        && shortText(request.resource.data.name, 60) && request.resource.data.name.size() > 0
+        && request.resource.data.code is string
+        && exists(/databases/$(database)/documents/invites/$(request.resource.data.code));
+      allow read: if (signedIn() && request.auth.uid == uid) || isAdmin();
+      allow update, delete: if isAdmin();
+    }
+
+    match /persons/{id} {
+      allow read: if isMember() || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /suggestions/{id} {
+      allow create: if (isMember() || isAdmin())
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.type in ['edit', 'add']
+        && request.resource.data.keys().hasOnly(['by', 'byName', 'type', 'personId', 'of', 'relation', 'coParent', 'fields', 'source', 'comment', 'status', 'createdAt'])
+        && request.resource.data.fields is map
+        && request.resource.data.fields.keys().hasOnly(['first', 'last', 'marriedLast', 'sex', 'birth', 'birthPlace', 'death', 'deathPlace', 'note'])
+        && shortText(request.resource.data.byName, 60)
+        && (!('comment' in request.resource.data) || shortText(request.resource.data.comment, 1000))
+        && (!('source' in request.resource.data) || shortText(request.resource.data.source, 20));
+      allow read: if isAdmin() || (signedIn() && resource.data.by == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+  }
+}
