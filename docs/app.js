@@ -381,7 +381,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').ca
 renderTop();
 render();
 try {
-  store = await createStore(firebaseConfig);
+  store = await createStore(new URLSearchParams(location.search).has('demo') ? null : firebaseConfig);
   S = store.state;
   store.on(() => render());
   render(true);

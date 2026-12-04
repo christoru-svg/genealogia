@@ -33,13 +33,13 @@ dati/famiglia.json   données de départ (jamais publiées)
 
 ## Essayer en local (mode démo)
 
-Tant que `apiKey` est vide dans `docs/firebase-config.js`, l'app tourne en **mode démo** : les données restent dans le navigateur, et un bouton permet de passer de la vue « Administrateur » à la vue « Cousin ».
+Avec `?demo` dans l'adresse (ou tant que `apiKey` est vide dans `docs/firebase-config.js`), l'app tourne en **mode démo** : les données restent dans le navigateur, et un bouton permet de passer de la vue « Administrateur » à la vue « Cousin ».
 
 ```bash
 python3 -m http.server 8765
 ```
 
-Ouvre ensuite http://localhost:8765/docs/. Lancé depuis la racine du dépôt, le mode démo charge `dati/famiglia.json`.
+Ouvre ensuite http://localhost:8765/docs/?demo. Lancé depuis la racine du dépôt, le mode démo charge `dati/famiglia.json`.
 
 ## Mise en ligne
 
