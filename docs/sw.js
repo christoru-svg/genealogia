@@ -1,7 +1,7 @@
 // Service worker : l'app s'ouvre même hors ligne.
 // Fichiers de l'app : réseau d'abord (pour recevoir les mises à jour), cache en secours.
 // SDK Firebase et polices : cache d'abord. Les appels à Firestore et à l'authentification ne passent pas par ici.
-const CACHE = 'albero-v2';
+const CACHE = 'albero-v3';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './store.js', './model.js', './i18n.js', './firebase-config.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -19,7 +19,8 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin === self.location.origin) {
-    e.respondWith(fetch(req).then(res => put(req, res)).catch(() =>
+    // cache: 'no-cache' : redemande toujours au serveur si le fichier a changé (GitHub Pages garde sinon 10 min de cache).
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(res => put(req, res)).catch(() =>
       caches.match(req, { ignoreSearch: true }).then(hit => hit || caches.match('./index.html'))));
     return;
   }
