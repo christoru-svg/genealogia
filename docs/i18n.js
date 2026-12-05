@@ -55,6 +55,9 @@ const D = {
     signOut: 'Esci',
     demo: 'Modalità demo: i dati restano su questo dispositivo.', demoAs: 'Vedi come', demoAdmin: 'Amministratore', demoCousin: 'Cugino', resetDemo: 'Ricomincia la demo',
     loading: 'Caricamento…', offline: 'Sei offline. Le proposte partiranno appena torni online.',
+    openCard: 'Apri la scheda', cancel: 'Annulla',
+    deletePerson: 'Elimina dall’albero', deleted: 'Persona eliminata.',
+    deleteConfirm: n => `Eliminare ${n} dall’albero? Verranno tolti anche i suoi legami con i parenti. Non si può annullare.`,
     viewAs: 'Vista', viewList: 'Elenco', viewBoard: 'Lavagna', zoomIn: 'Ingrandisci', zoomOut: 'Riduci', fit: 'Vedi tutto',
     boardHint: 'Trascina per spostarti. Pizzica, o Ctrl + rotella, per lo zoom.',
     install: 'Installa l’app', error: 'Qualcosa è andato storto. Riprova.', notFound: 'Persona non trovata.'
@@ -114,6 +117,9 @@ const D = {
     signOut: 'Se déconnecter',
     demo: 'Mode démo : les données restent sur cet appareil.', demoAs: 'Voir en tant que', demoAdmin: 'Administrateur', demoCousin: 'Cousin', resetDemo: 'Recommencer la démo',
     loading: 'Chargement…', offline: 'Hors ligne. Les propositions partiront dès le retour du réseau.',
+    openCard: 'Ouvrir la fiche', cancel: 'Annuler',
+    deletePerson: 'Supprimer de l’arbre', deleted: 'Personne supprimée.',
+    deleteConfirm: n => `Supprimer ${n} de l’arbre ? Ses liens avec ses proches seront aussi retirés. Impossible d’annuler.`,
     viewAs: 'Affichage', viewList: 'Liste', viewBoard: 'Tableau blanc', zoomIn: 'Zoomer', zoomOut: 'Dézoomer', fit: 'Tout voir',
     boardHint: 'Fais glisser pour te déplacer. Pince, ou Ctrl + molette, pour zoomer.',
     install: 'Installer l’app', error: 'Un problème est survenu. Réessaie.', notFound: 'Personne introuvable.'

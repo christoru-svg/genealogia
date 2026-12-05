@@ -60,6 +60,14 @@ async function demoStore() {
     async reject(s) { state.suggestions = state.suggestions.map(x => x.id === s.id ? { ...x, status: 'rejected' } : x); save(); },
     async savePerson(id, fields) { state.persons[id] = { ...state.persons[id], ...M.editPatch(state.persons[id], fields) }; save(); },
     async addDirect(s) { const id = applyAdd(M.clean(s)); save(); return id; },
+    async deletePerson(id) {
+      const updates = M.planDelete(state.persons, id);
+      const { [id]: _, ...rest } = state.persons;
+      state.persons = rest;
+      updates.forEach(u => { state.persons[u.id] = { ...state.persons[u.id], ...u.patch }; });
+      state.suggestions = state.suggestions.map(x => x.status === 'pending' && (x.personId === id || x.of === id || x.coParent === id) ? { ...x, status: 'rejected' } : x);
+      save();
+    },
     async createInvite(label) { const code = M.randomCode(); state.invites = { ...state.invites, [code]: { label, createdAt: Date.now() } }; save(); return code; },
     async deleteInvite(code) { const { [code]: _, ...rest } = state.invites; state.invites = rest; save(); },
     async importList(list) { state.persons = M.fromList(list); save(); },
@@ -181,6 +189,15 @@ async function firebaseStore(config) {
     async reject(s) { await F.updateDoc(F.doc(db, 'suggestions', s.id), { status: 'rejected', reviewedAt: F.serverTimestamp() }); },
     async savePerson(id, fields) { await F.updateDoc(F.doc(db, 'persons', id), M.clean(M.editPatch(state.persons[id], fields))); },
     async addDirect(s) { const b = F.writeBatch(db); const id = batchAdd(b, M.clean(s)); await b.commit(); return id; },
+    // Supprime la fiche, retire les liens vers elle et refuse les propositions en attente qui la concernent.
+    async deletePerson(id) {
+      const b = F.writeBatch(db);
+      M.planDelete(state.persons, id).forEach(u => b.update(F.doc(db, 'persons', u.id), u.patch));
+      b.delete(F.doc(db, 'persons', id));
+      state.suggestions.filter(x => x.status === 'pending' && (x.personId === id || x.of === id || x.coParent === id))
+        .forEach(x => b.update(F.doc(db, 'suggestions', x.id), { status: 'rejected', reviewedAt: F.serverTimestamp() }));
+      await b.commit();
+    },
     async createInvite(label) {
       const code = M.randomCode();
       await F.setDoc(F.doc(db, 'invites', code), { label, createdAt: F.serverTimestamp() });

@@ -107,6 +107,31 @@ export function planAdd(P, s, id) {
   return { np, updates };
 }
 
+// Prépare la suppression d'une personne : retire son id des fiches qui la citent.
+// Des frères et sœurs reliés seulement par elle restent reliés entre eux.
+export function planDelete(P, id) {
+  const p = P[id];
+  if (!p) throw new Error('missing person');
+  const group = new Set([...(p.siblings || []).filter(x => P[x])]);
+  for (const [o, q] of Object.entries(P)) if ((q.siblings || []).includes(id)) group.add(o);
+  group.delete(id);
+  const updates = [];
+  for (const [o, q] of Object.entries(P)) {
+    if (o === id) continue;
+    const patch = {};
+    if ((q.parents || []).includes(id)) patch.parents = q.parents.filter(x => x !== id);
+    if ((q.spouses || []).some(s => s.id === id)) patch.spouses = q.spouses.filter(s => s.id !== id);
+    if (group.has(o) || (q.siblings || []).includes(id)) {
+      const sib = new Set((q.siblings || []).filter(x => x !== id));
+      if (!(q.parents || []).length) group.forEach(x => { if (x !== o) sib.add(x); });
+      const next = [...sib];
+      if (next.join() !== (q.siblings || []).join()) patch.siblings = next;
+    }
+    if (Object.keys(patch).length) updates.push({ id: o, patch });
+  }
+  return updates;
+}
+
 export function randomCode() {
   const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   const b = new Uint32Array(8);

@@ -43,6 +43,52 @@ function besideSiblings(P, ids) {
   return out;
 }
 
+const parentKey = (P, id) => (P[id].parents || []).filter(x => P[x]).sort().join('|');
+
+// Dans un couple, le conjoint venu d'une autre famille se met du côté opposé aux frères et sœurs de l'autre,
+// pour que la ligne des enfants d'une famille ne passe pas au-dessus de lui.
+function orientCouples(P, ids) {
+  const out = [...ids];
+  const side = (id, i) => {
+    const k = parentKey(P, id);
+    if (!k) return 0;
+    let n = 0;
+    out.forEach((o, j) => { if (o !== id && parentKey(P, o) === k) n += j < i ? -1 : j > i + 1 ? 1 : 0; });
+    return n;
+  };
+  for (let i = 0; i < out.length - 1; i++) {
+    const a = out[i], b = out[i + 1];
+    if (!isCouple(P, a, b) || (i && isCouple(P, out[i - 1], a)) || (out[i + 2] && isCouple(P, b, out[i + 2]))) continue;
+    if (side(a, i) - side(b, i) > 0) { out[i] = b; out[i + 1] = a; }
+  }
+  return out;
+}
+
+// Une personne ajoutée seulement comme parent (sans parents ni conjoint dans l'arbre, par ex. la mère d'un gendre)
+// se place au-dessus de ses enfants, et non en bout de ligne.
+function aboveChildren(P, kids, ids, below) {
+  let out = [...ids];
+  const units = [];
+  out.forEach((id, i) => { if (i && isCouple(P, out[i - 1], id)) units.at(-1).push(id); else units.push([id]); });
+  const idx = u => u.flatMap(id => kids[id] || []).map(k => below.indexOf(k)).filter(j => j >= 0);
+  const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+  const floating = units.filter(u => u.every(id => !parentKey(P, id) && !(P[id].siblings || []).length) && idx(u).length);
+  for (const u of floating) {
+    const c = mean(idx(u));
+    let best = null, dist = Infinity;
+    for (const v of units) {
+      if (v === u || floating.includes(v) || !idx(v).length) continue;
+      const d = Math.abs(mean(idx(v)) - c);
+      if (d < dist) { dist = d; best = v; }
+    }
+    if (!best) continue;
+    out = out.filter(id => !u.includes(id));
+    const at = c < mean(idx(best)) ? out.indexOf(best[0]) : out.indexOf(best.at(-1)) + 1;
+    out.splice(at, 0, ...u);
+  }
+  return out;
+}
+
 // Positions les plus proches des positions voulues, sans chevauchement et sans changer l'ordre (régression isotone).
 function place(want, offs) {
   const blocks = [];
@@ -60,12 +106,11 @@ function place(want, offs) {
 }
 
 export function layout(P, g, kids) {
-  const rows = ordered(P, g).map(R => ({ gen: R.gen, ids: besideSiblings(P, groupCouples(P, R.ids)) }));
+  const rows = ordered(P, g).map(R => ({ gen: R.gen, ids: orientCouples(P, besideSiblings(P, groupCouples(P, R.ids))) }));
+  for (let ri = rows.length - 2; ri >= 1; ri--) rows[ri].ids = aboveChildren(P, kids, rows[ri].ids, rows[ri + 1].ids);
   const x = {}, y = {};
-  const offs = rows.map(R => {
-    let c = 0;
-    return R.ids.map((id, i) => (i ? (c += CW + (isCouple(P, R.ids[i - 1], id) ? GAP_SP : GAP)) : 0));
-  });
+  const offsOf = ids => { let c = 0; return ids.map((id, i) => (i ? (c += CW + (isCouple(P, ids[i - 1], id) ? GAP_SP : GAP)) : 0)); };
+  const offs = rows.map(R => offsOf(R.ids));
   rows.forEach((R, ri) => R.ids.forEach((id, i) => { x[id] = offs[ri][i]; y[id] = ri * ROW; }));
   const parentsOf = id => (P[id].parents || []).filter(p => x[p] !== undefined);
   // Frères et sœurs notés sans parents communs, dans les deux sens.
@@ -114,16 +159,31 @@ export function layout(P, g, kids) {
     const ps = parentsOf(id).sort();
     if (ps.length) (fam[ps.join('|')] ||= { ps, kids: [] }).kids.push(id);
   }
-  for (const { ps, kids: ks } of Object.values(fam)) {
+  const fams = Object.values(fam).map(({ ps, kids: ks }) => {
     const [a, b] = ps;
     const coupled = b && y[a] === y[b] && isCouple(P, a, b);
     const ox = b ? (coupled && Math.abs(x[a] - x[b]) <= CW + GAP_SP + 1 ? (x[a] < x[b] ? x[a] + CW + x[b] : x[b] + CW + x[a]) / 2 : (cx(a) + cx(b)) / 2) : cx(a);
     const oy = b ? mid(Math.max(y[a], y[b])) : y[a] + CH;
-    const ky = Math.min(...ks.map(k => y[k])), busY = ky - (ROW - CH) / 2;
     const xs = ks.map(cx).concat(ox);
-    let d = `M${ox} ${oy}V${busY}M${Math.min(...xs)} ${busY}H${Math.max(...xs)}`;
-    ks.forEach(k => { d += `M${cx(k)} ${busY}V${y[k]}`; });
-    families.push({ d });
+    return { ks, ox, oy, ky: Math.min(...ks.map(k => y[k])), l: Math.min(...xs), r: Math.max(...xs) };
+  });
+  // Une ligne de rattachement par famille : si deux familles se chevauchent, elles prennent des hauteurs différentes.
+  const byRow = {};
+  fams.forEach(f => (byRow[f.ky] ||= []).push(f));
+  for (const list of Object.values(byRow)) {
+    const ends = [];
+    list.sort((a, b) => a.l - b.l).forEach(f => {
+      let lane = ends.findIndex(e => e < f.l - 14);
+      if (lane < 0) lane = ends.length;
+      ends[lane] = f.r;
+      f.lane = lane;
+    });
+    list.forEach(f => {
+      const busY = f.ky - (ROW - CH) / 2 + (f.lane - (ends.length - 1) / 2) * 16;
+      let d = `M${f.ox} ${f.oy}V${busY}M${f.l} ${busY}H${f.r}`;
+      f.ks.forEach(k => { d += `M${cx(k)} ${busY}V${y[k]}`; });
+      families.push({ d });
+    });
   }
   // Frères et sœurs dont les parents ne sont pas dans l'arbre : accolade pointillée au-dessus.
   const seen = new Set();

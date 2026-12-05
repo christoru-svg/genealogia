@@ -179,6 +179,7 @@ function viewPerson(id) {
   <div class="cols">
     <div class="side">${chips(t('parents'), r.parents)}${chips(t('spouses'), r.spouses)}${chips(t('siblings'), r.siblings)}${chips(t('children'), r.children)}
       <a class="btn ghost" href="#/add/${enc(id)}">+ ${t('addRelative')}</a>
+      ${S.isAdmin && id !== ROOT_ID ? `<button class="btn danger" data-delperson="${esc(id)}">${t('deletePerson')}</button>` : ''}
       ${pend.length ? `<div class="pend"><h3>${t('pendingHere')}</h3>${pend.map(s => `<p>${esc(summary(s))}<small>${t('by')} ${esc(s.byName)}</small></p>`).join('')}</div>` : ''}
     </div>
     <form id="editForm" class="form">
@@ -375,12 +376,86 @@ async function onClick(e) {
   if (b.dataset.approve) await busy(b, async () => { await store.approve(find(b.dataset.approve)); toast(t('saved')); });
   else if (b.dataset.reject) await busy(b, () => store.reject(find(b.dataset.reject)));
   else if (b.dataset.del) await busy(b, () => store.deleteInvite(b.dataset.del));
+  else if (b.dataset.delperson) openSheet(b.dataset.delperson, 'confirm');
   else if (b.dataset.copy) {
     const link = `${location.origin}${location.pathname}?code=${b.dataset.copy}`;
     try { await navigator.clipboard.writeText(link); toast(t('copied')); } catch (_) { toast(link); }
   } else if (b.id === 'signout') await busy(b, () => store.signOut());
   else if (b.id === 'gsignin') await busy(b, () => store.adminSignIn());
 }
+/* ---------- menu d'une personne (appui long ou clic droit sur une carte) ---------- */
+let sheetId = null, sheetAt = 0;
+function sheetHtml(id, step) {
+  const p = D.P[id], canDel = S.isAdmin && id !== ROOT_ID;
+  const head = `<h2 id="sheetTitle">${esc(nameOf(id))}</h2>`;
+  if (step === 'confirm' && canDel) return `${head}<p>${esc(t('deleteConfirm', nameOf(id)))}</p>
+    <div class="sheet-acts"><button class="btn danger solid" data-sheet="del">${t('deletePerson')}</button><button class="btn ghost" data-sheet="close">${t('cancel')}</button></div>`;
+  return `${head}<p class="lead">${esc(bornLine(p))}</p>
+    <div class="sheet-acts"><a class="btn ghost" href="#/p/${enc(id)}" data-sheet="go">${t('openCard')}</a>
+    <a class="btn ghost" href="#/add/${enc(id)}" data-sheet="go">+ ${t('addRelative')}</a>
+    ${canDel ? `<button class="btn danger" data-sheet="ask">${t('deletePerson')}</button>` : ''}
+    <button class="btn ghost" data-sheet="close">${t('cancel')}</button></div>`;
+}
+function openSheet(id, step = 'menu') {
+  if (!S || !D.P[id]) return;
+  const d = $('#sheet');
+  if (d.open && sheetId === id && step === 'menu') return;
+  sheetId = id;
+  sheetAt = Date.now();
+  d.innerHTML = `<div class="sheet-in">${sheetHtml(id, step)}</div>`;
+  if (!d.open) d.showModal();
+  d.querySelector('.sheet-acts > *')?.focus();
+}
+$('#sheet').addEventListener('click', async e => {
+  const d = $('#sheet');
+  // Toucher le fond ferme le menu (sauf juste après l'ouverture, quand le doigt se relève).
+  if (e.target === d) { if (Date.now() - sheetAt > 400) d.close(); return; }
+  const b = e.target.closest('[data-sheet]');
+  if (!b) return;
+  const a = b.dataset.sheet;
+  if (a === 'go' || a === 'close') d.close();
+  else if (a === 'ask') openSheet(sheetId, 'confirm');
+  else if (a === 'del') await busy(b, async () => {
+    const id = sheetId;
+    await store.deletePerson(id);
+    d.close();
+    dirty = false;
+    toast(t('deleted'));
+    if (route().id === id) location.hash = treeHref();
+  });
+});
+const cardId = c => decodeURIComponent(c.getAttribute('href').split('/').pop());
+let press = null, eatClick = false;
+const cancelPress = () => { if (press) { clearTimeout(press.timer); press = null; } };
+main.addEventListener('pointerdown', e => {
+  eatClick = false;
+  const c = e.target.closest('.card, .node');
+  if (!c || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  cancelPress();
+  press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+    press = null;
+    eatClick = true;
+    navigator.vibrate?.(12);
+    openSheet(cardId(c));
+  }, 500) };
+});
+main.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) cancelPress(); });
+main.addEventListener('pointerup', cancelPress);
+main.addEventListener('pointercancel', cancelPress);
+// Après un appui long, le doigt qui se relève n'ouvre pas la fiche.
+main.addEventListener('click', e => {
+  if (!eatClick) return;
+  eatClick = false;
+  if (e.target.closest('.card, .node')) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+main.addEventListener('contextmenu', e => {
+  const c = e.target.closest('.card, .node');
+  if (!c) return;
+  e.preventDefault();
+  cancelPress();
+  openSheet(cardId(c));
+});
+
 async function doImport(file) {
   if (!file) return;
   try {
