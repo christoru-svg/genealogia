@@ -64,6 +64,34 @@ function orientCouples(P, ids) {
   return out;
 }
 
+// Famille « rapportée » : ses parents ne descendent de personne dans l'arbre et n'ont pas de conjoint qui en descend
+// (par ex. la mère d'un gendre). La génération du haut n'est jamais rapportée.
+function isInLawFamily(P, g, top, k) {
+  return !!k && k.split('|').every(p => g[p] > top && !parentKey(P, p) && !spouseIds(P[p]).some(s => P[s] && parentKey(P, s)));
+}
+
+// Le conjoint d'une famille rapportée se place du côté extérieur de la fratrie de l'autre,
+// et ses propres frères et sœurs (avec leurs conjoints) viennent à côté de lui.
+function attachInLaws(P, g, top, ids) {
+  const units = [];
+  ids.forEach((id, i) => { if (i && isCouple(P, ids[i - 1], id)) units.at(-1).push(id); else units.push([id]); });
+  for (const u of [...units]) {
+    if (u.length !== 2) continue;
+    const [a, b] = u, ka = parentKey(P, a), kb = parentKey(P, b);
+    const ia = isInLawFamily(P, g, top, ka), ib = isInLawFamily(P, g, top, kb);
+    if (ia === ib) continue;
+    const [anc, inl, kAnc, kIn] = ia ? [b, a, kb, ka] : [a, b, ka, kb];
+    const sibUnits = units.filter(v => v !== u && v.some(id => parentKey(P, id) === kIn));
+    sibUnits.forEach(v => units.splice(units.indexOf(v), 1));
+    const at = units.indexOf(u);
+    const count = list => list.flat().filter(id => kAnc && parentKey(P, id) === kAnc).length;
+    const right = count(units.slice(at + 1)) <= count(units.slice(0, at));
+    u.splice(0, 2, ...(right ? [anc, inl] : [inl, anc]));
+    units.splice(right ? at + 1 : at, 0, ...sibUnits);
+  }
+  return units.flat();
+}
+
 // Une personne ajoutée seulement comme parent (sans parents ni conjoint dans l'arbre, par ex. la mère d'un gendre)
 // se place au-dessus de ses enfants, et non en bout de ligne.
 function aboveChildren(P, kids, ids, below) {
@@ -89,6 +117,20 @@ function aboveChildren(P, kids, ids, below) {
   return out;
 }
 
+// Range les couples d'une ligne dans l'ordre de leurs parents (ligne du dessus), pour éviter que les traits se croisent.
+// Un couple sans parents dans l'arbre garde sa place, juste après son voisin de gauche.
+function followParents(P, ids, above) {
+  const units = [];
+  ids.forEach((id, i) => { if (i && isCouple(P, ids[i - 1], id)) units.at(-1).push(id); else units.push([id]); });
+  let prev = -Infinity;
+  const keyed = units.map(u => {
+    const idx = u.flatMap(id => (P[id].parents || []).map(p => above.indexOf(p)).filter(j => j >= 0));
+    if (idx.length) prev = idx.reduce((s, v) => s + v, 0) / idx.length;
+    return { u, k: prev };
+  });
+  return keyed.sort((a, b) => a.k - b.k).flatMap(e => e.u);
+}
+
 // Positions les plus proches des positions voulues, sans chevauchement et sans changer l'ordre (régression isotone).
 function place(want, offs) {
   const blocks = [];
@@ -106,8 +148,10 @@ function place(want, offs) {
 }
 
 export function layout(P, g, kids) {
-  const rows = ordered(P, g).map(R => ({ gen: R.gen, ids: orientCouples(P, besideSiblings(P, groupCouples(P, R.ids))) }));
+  const top = Math.min(...Object.values(g));
+  const rows = ordered(P, g).map(R => ({ gen: R.gen, ids: besideSiblings(P, attachInLaws(P, g, top, orientCouples(P, groupCouples(P, R.ids)))) }));
   for (let ri = rows.length - 2; ri >= 1; ri--) rows[ri].ids = aboveChildren(P, kids, rows[ri].ids, rows[ri + 1].ids);
+  for (let ri = 1; ri < rows.length; ri++) rows[ri].ids = followParents(P, rows[ri].ids, rows[ri - 1].ids);
   const x = {}, y = {};
   const offsOf = ids => { let c = 0; return ids.map((id, i) => (i ? (c += CW + (isCouple(P, ids[i - 1], id) ? GAP_SP : GAP)) : 0)); };
   const offs = rows.map(R => offsOf(R.ids));

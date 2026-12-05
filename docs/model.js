@@ -17,6 +17,7 @@ export function relatives(P, id, kids) {
   const sib = new Set();
   for (const par of parents) for (const k of kids[par] || []) if (k !== id) sib.add(k);
   for (const s of p.siblings || []) if (P[s]) sib.add(s);
+  for (const [o, q] of Object.entries(P)) if (o !== id && (q.siblings || []).includes(id)) sib.add(o);
   return { parents, children, spouses, siblings: [...sib] };
 }
 
@@ -97,6 +98,10 @@ export function planAdd(P, s, id) {
     updates.push({ id: s.of, patch: { spouses: [...(of.spouses || []), { id, kind }] } });
   } else if (s.relation === 'parent') {
     updates.push({ id: s.of, patch: { parents: [...(of.parents || []), id].slice(0, 2) } });
+    // Les frères et sœurs notés sans parents reçoivent aussi ce parent.
+    const sib = new Set((of.siblings || []).filter(x => P[x]));
+    for (const [o, q] of Object.entries(P)) if ((q.siblings || []).includes(s.of)) sib.add(o);
+    sib.forEach(o => { if (o !== s.of && !(P[o].parents || []).some(x => P[x])) updates.push({ id: o, patch: { parents: [id] } }); });
   } else if (s.relation === 'sibling') {
     if ((of.parents || []).length) np.parents = [...of.parents];
     else {
