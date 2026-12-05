@@ -123,12 +123,37 @@ function followParents(P, ids, above) {
   const units = [];
   ids.forEach((id, i) => { if (i && isCouple(P, ids[i - 1], id)) units.at(-1).push(id); else units.push([id]); });
   let prev = -Infinity;
+  const pidx = id => (P[id].parents || []).map(p => above.indexOf(p)).filter(j => j >= 0);
+  // Sans parents : suit les parents d'un frère ou d'une sœur (liens notés dans un sens ou dans l'autre).
+  const sibOf = id => [...(P[id].siblings || []), ...Object.keys(P).filter(o => (P[o].siblings || []).includes(id))].filter(o => P[o]);
   const keyed = units.map(u => {
-    const idx = u.flatMap(id => (P[id].parents || []).map(p => above.indexOf(p)).filter(j => j >= 0));
+    let idx = u.flatMap(pidx);
+    if (!idx.length) idx = u.flatMap(id => sibOf(id).flatMap(pidx));
     if (idx.length) prev = idx.reduce((s, v) => s + v, 0) / idx.length;
     return { u, k: prev };
   });
   return keyed.sort((a, b) => a.k - b.k).flatMap(e => e.u);
+}
+
+const unitsOf = (P, ids) => {
+  const units = [];
+  ids.forEach((id, i) => { if (i && isCouple(P, ids[i - 1], id)) units.at(-1).push(id); else units.push([id]); });
+  return units;
+};
+
+// Places choisies à la main (boardPos = { anchor, side }) : la personne, avec son conjoint, va à côté de l'ancre.
+function manualOrder(P, ids) {
+  const units = unitsOf(P, ids);
+  const find = id => units.find(u => u.includes(id));
+  const movers = ids.filter(id => P[id].boardPos && ids.includes(P[id].boardPos.anchor)).sort((a, b) => (P[a].order ?? 0) - (P[b].order ?? 0));
+  for (const id of movers) {
+    const { anchor, side } = P[id].boardPos, u = find(id), v = find(anchor);
+    if (u === v) continue;
+    units.splice(units.indexOf(u), 1);
+    const at = units.indexOf(v);
+    units.splice(side === 'before' ? at : at + 1, 0, u);
+  }
+  return units.flat();
 }
 
 // Positions les plus proches des positions voulues, sans chevauchement et sans changer l'ordre (régression isotone).
@@ -152,6 +177,7 @@ export function layout(P, g, kids) {
   const rows = ordered(P, g).map(R => ({ gen: R.gen, ids: besideSiblings(P, attachInLaws(P, g, top, orientCouples(P, groupCouples(P, R.ids)))) }));
   for (let ri = rows.length - 2; ri >= 1; ri--) rows[ri].ids = aboveChildren(P, kids, rows[ri].ids, rows[ri + 1].ids);
   for (let ri = 1; ri < rows.length; ri++) rows[ri].ids = followParents(P, rows[ri].ids, rows[ri - 1].ids);
+  rows.forEach(R => { R.ids = manualOrder(P, R.ids); });
   const x = {}, y = {};
   const offsOf = ids => { let c = 0; return ids.map((id, i) => (i ? (c += CW + (isCouple(P, ids[i - 1], id) ? GAP_SP : GAP)) : 0)); };
   const offs = rows.map(R => offsOf(R.ids));
@@ -241,13 +267,14 @@ export function layout(P, g, kids) {
     grp.forEach(s => { d += `M${cx(s)} ${top}V${y[s]}`; });
     loose.push({ d });
   }
-  return { x, y, rows: rows.map((R, i) => ({ gen: R.gen, y: i * ROW })), couples, families, loose, width, height };
+  const order = rows.map(R => R.ids), units = rows.map(R => unitsOf(P, R.ids));
+  return { x, y, rows: rows.map((R, i) => ({ gen: R.gen, y: i * ROW })), order, units, couples, families, loose, width, height };
 }
 
 /* ---------- déplacement et zoom ---------- */
 const clampK = k => Math.min(2.5, Math.max(0.15, k));
 
-export function mount(wrap, view, L, focusId) {
+export function mount(wrap, view, L, focusId, opts = {}) {
   const stage = wrap.querySelector('.stage');
   const apply = () => {
     stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
@@ -287,16 +314,72 @@ export function mount(wrap, view, L, focusId) {
 
   const pts = new Map();
   let moved = false, startPt = null;
+
+  // Appui long sur une carte : relâcher sans bouger ouvre le menu ; faire glisser déplace la personne dans sa ligne.
+  let press = null;
+  const nodeEl = id => stage.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
+  const clearDrop = () => stage.querySelectorAll('.drop-before, .drop-after').forEach(n => n.classList.remove('drop-before', 'drop-after'));
+  const cancelPress = () => {
+    if (!press) return;
+    clearTimeout(press.timer);
+    clearDrop();
+    press.node.classList.remove('lifted');
+    press.node.style.transform = '';
+    press = null;
+    delete wrap.dataset.pressing;
+  };
+  // Où la carte tomberait : à côté de la carte la plus proche de la même ligne (hors de son propre couple).
+  const target = dx => {
+    const id = press.id, row = L.units.find(us => us.some(u => u.includes(id)));
+    if (!row || Math.abs(dx) < CW / 3) return null;
+    const mine = row.find(u => u.includes(id)), c = L.x[id] + CW / 2 + dx;
+    let best = null;
+    for (const u of row) if (u !== mine) for (const o of u) if (!best || Math.abs(L.x[o] + CW / 2 - c) < Math.abs(L.x[best] + CW / 2 - c)) best = o;
+    if (!best) return null;
+    const side = c < L.x[best] + CW / 2 ? 'before' : 'after';
+    const iu = row.indexOf(mine), iv = row.findIndex(u => u.includes(best));
+    if ((side === 'after' && iu === iv + 1) || (side === 'before' && iu === iv - 1)) return null;
+    return { anchor: best, side };
+  };
   wrap.addEventListener('pointerdown', e => {
     if (e.target.closest('.btools') || (e.pointerType === 'mouse' && e.button !== 0)) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 1) { moved = false; startPt = { x: e.clientX, y: e.clientY }; }
     wrap.classList.add('touched');
+    const node = e.target.closest('.node');
+    cancelPress();
+    if (!node || pts.size !== 1) return;
+    press = { id: node.dataset.id, node, pid: e.pointerId, x0: e.clientX, y0: e.clientY };
+    wrap.dataset.pressing = '1';
+    press.timer = setTimeout(() => {
+      if (!press) return;
+      press.fired = true;
+      moved = true;
+      navigator.vibrate?.(12);
+      if (opts.canMove) { press.node.classList.add('lifted'); press.node.style.transform = 'scale(1.04)'; }
+      else { const id = press.id; cancelPress(); opts.onMenu?.(id); }
+    }, 500);
   });
   wrap.addEventListener('pointermove', e => {
     const prev = pts.get(e.pointerId);
     if (!prev) return;
     const cur = { x: e.clientX, y: e.clientY };
+    if (press && e.pointerId === press.pid) {
+      const dx = (cur.x - press.x0) / view.k, dy = (cur.y - press.y0) / view.k;
+      if (!press.fired) { if (Math.hypot(cur.x - press.x0, cur.y - press.y0) > 6) cancelPress(); }
+      else {
+        if (!press.dragging && Math.hypot(dx, dy) * view.k > 6) { press.dragging = true; wrap.setPointerCapture(e.pointerId); }
+        if (press.dragging) {
+          press.node.style.transform = `translate(${dx}px,${dy}px) scale(1.04)`;
+          clearDrop();
+          const tg = target(dx);
+          if (tg) nodeEl(tg.anchor)?.classList.add(tg.side === 'before' ? 'drop-before' : 'drop-after');
+        }
+        pts.set(e.pointerId, cur);
+        return;
+      }
+    }
+    if (press && pts.size > 1) cancelPress();
     if (pts.size === 1) {
       if (!moved && Math.hypot(cur.x - startPt.x, cur.y - startPt.y) > 6) {
         moved = true;
@@ -317,7 +400,18 @@ export function mount(wrap, view, L, focusId) {
     }
     pts.set(e.pointerId, cur);
   });
-  const end = e => { pts.delete(e.pointerId); if (!pts.size) wrap.classList.remove('drag'); };
+  const end = e => {
+    if (press && e.pointerId === press.pid) {
+      if (press.fired && e.type === 'pointerup') {
+        const { id, dragging } = press, tg = dragging ? target((e.clientX - press.x0) / view.k) : null;
+        cancelPress();
+        if (tg) opts.onMove?.(id, tg.anchor, tg.side);
+        else if (!dragging) opts.onMenu?.(id);
+      } else cancelPress();
+    }
+    pts.delete(e.pointerId);
+    if (!pts.size) wrap.classList.remove('drag');
+  };
   wrap.addEventListener('pointerup', end);
   wrap.addEventListener('pointercancel', end);
   // Après un glissement, on n'ouvre pas la fiche sous le doigt.

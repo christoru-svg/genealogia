@@ -60,6 +60,16 @@ async function demoStore() {
     async reject(s) { state.suggestions = state.suggestions.map(x => x.id === s.id ? { ...x, status: 'rejected' } : x); save(); },
     async savePerson(id, fields) { state.persons[id] = { ...state.persons[id], ...M.editPatch(state.persons[id], fields) }; save(); },
     async addDirect(s) { const id = applyAdd(M.clean(s)); save(); return id; },
+    async linkExisting(s) {
+      M.planLink(state.persons, s).forEach(u => { state.persons[u.id] = { ...state.persons[u.id], ...u.patch }; });
+      save();
+    },
+    async setBoardPos(id, pos) {
+      const p = { ...state.persons[id] };
+      if (pos) p.boardPos = pos; else delete p.boardPos;
+      state.persons = { ...state.persons, [id]: p };
+      save();
+    },
     async deletePerson(id) {
       const updates = M.planDelete(state.persons, id);
       const { [id]: _, ...rest } = state.persons;
@@ -189,6 +199,12 @@ async function firebaseStore(config) {
     async reject(s) { await F.updateDoc(F.doc(db, 'suggestions', s.id), { status: 'rejected', reviewedAt: F.serverTimestamp() }); },
     async savePerson(id, fields) { await F.updateDoc(F.doc(db, 'persons', id), M.clean(M.editPatch(state.persons[id], fields))); },
     async addDirect(s) { const b = F.writeBatch(db); const id = batchAdd(b, M.clean(s)); await b.commit(); return id; },
+    async setBoardPos(id, pos) { await F.updateDoc(F.doc(db, 'persons', id), { boardPos: pos ? { anchor: pos.anchor, side: pos.side } : F.deleteField() }); },
+    async linkExisting(s) {
+      const b = F.writeBatch(db);
+      M.planLink(state.persons, s).forEach(u => b.update(F.doc(db, 'persons', u.id), u.patch));
+      await b.commit();
+    },
     // Supprime la fiche, retire les liens vers elle et refuse les propositions en attente qui la concernent.
     async deletePerson(id) {
       const b = F.writeBatch(db);

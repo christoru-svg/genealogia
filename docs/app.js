@@ -148,7 +148,7 @@ function viewBoard() {
   const L = boardL = B.layout(D.P, D.g, D.kids), root = D.P[ROOT_ID] ? ROOT_ID : null;
   const node = id => {
     const p = D.P[id], m = M.missing(p).length;
-    return `<a class="node${p.first ? '' : ' ph'}${m ? ' miss' : ''}${id === root ? ' me' : ''}${p.sex ? ' s-' + p.sex : ''}" href="#/p/${enc(id)}" style="left:${L.x[id]}px;top:${L.y[id]}px" draggable="false">
+    return `<a data-id="${esc(id)}" class="node${p.first ? '' : ' ph'}${m ? ' miss' : ''}${id === root ? ' me' : ''}${p.sex ? ' s-' + p.sex : ''}" href="#/p/${enc(id)}" style="left:${L.x[id]}px;top:${L.y[id]}px" draggable="false">
       <span class="nm">${esc(nameOf(id))}</span><span class="bd">${esc(bornLine(p))}</span>${m ? `<b class="mc" title="${esc(t('missingN', m))}">${m}</b>` : ''}</a>`;
   };
   const paths = (list, cls) => list.map(l => `<path class="${cls}${l.ex ? ' ex' : ''}" d="${l.d}"/>`).join('');
@@ -159,7 +159,7 @@ function viewBoard() {
       ${Object.keys(L.x).map(node).join('')}
     </div>
     <div class="btools">${viewSwitch('board')}<span class="zm"><button class="mini" data-z="out" aria-label="${t('zoomOut')}">−</button><button class="mini" data-z="in" aria-label="${t('zoomIn')}">+</button><button class="mini" data-z="fit">${t('fit')}</button></span></div>
-    <p class="bhint">${esc(t('boardHint'))}</p>
+    <p class="bhint">${esc(t(S.isAdmin ? 'boardHintAdmin' : 'boardHint'))}</p>
   </section>`;
 }
 function chips(label, list) {
@@ -199,7 +199,9 @@ function viewAdd(id) {
   <form id="addForm" class="form narrow">
     <label class="f"><span>${t('relation')}</span><select id="a_rel" name="relation">${rels.map(x => `<option value="${x}">${t('rel_' + x)}</option>`).join('')}</select></label>
     ${r.spouses.length ? `<label class="f" id="coWrap"><span>${t('coParent')}</span><select id="a_co" name="coParent">${r.spouses.map(s => `<option value="${esc(s.id)}">${esc(nameOf(s.id))}</option>`).join('')}<option value="">${t('coUnknown')}</option></select></label>` : ''}
-    ${personFields({})}${sourceBlock()}
+    ${S.isAdmin ? `<fieldset class="src"><legend>${t('whoIsIt')}</legend><label class="radio"><input type="radio" name="mode" value="new" checked> ${t('modeNew')}</label><label class="radio"><input type="radio" name="mode" value="link"> ${t('modeLink')}</label></fieldset>
+    <div id="linkPart" hidden><label class="f"><span>${t('pickPerson')}</span><select id="a_target" name="target">${Object.keys(D.P).filter(x => x !== id).sort((a, b) => nameOf(a).localeCompare(nameOf(b))).map(x => `<option value="${esc(x)}">${esc(nameOf(x))} · ${esc(bornLine(D.P[x]))}</option>`).join('')}</select><small>${t('pickHint')}</small></label></div>` : ''}
+    <div id="newPart">${personFields({})}${sourceBlock()}</div>
     <div class="actions"><button class="btn" type="submit">${t(S.isAdmin ? 'saveDirect' : 'send')}</button></div>
   </form>`;
 }
@@ -284,7 +286,14 @@ function render(force) {
   document.body.classList.toggle('on-board', inside && r.name === 'board');
   main.innerHTML = html;
   const wrap = $('.board');
-  if (wrap) { B.size(wrap); B.mount(wrap, boardView, boardL, D.P[ROOT_ID] ? ROOT_ID : null); }
+  if (wrap) {
+    B.size(wrap);
+    B.mount(wrap, boardView, boardL, D.P[ROOT_ID] ? ROOT_ID : null, {
+      canMove: S.isAdmin,
+      onMenu: id => openSheet(id),
+      onMove: (id, anchor, side) => busy(null, async () => { await store.setBoardPos(id, { anchor, side }); toast(t('moved')); })
+    });
+  }
   if (r.name === 'home' || r.name === 'todo' || !inside) applyFilter();
   const rel = $('#a_rel');
   if (rel) toggleCo();
@@ -320,7 +329,7 @@ function toggleCo() {
 async function busy(btn, fn) {
   if (btn) btn.disabled = true;
   try { await fn(); }
-  catch (e) { console.error(e); toast(t(e.message === 'notEmpty' ? 'notEmpty' : 'error')); }
+  catch (e) { console.error(e); toast(t(['notEmpty', 'linkBad', 'parentsFull', 'alreadyLinked'].includes(e.message) ? e.message : 'error')); }
   finally { if (btn) btn.disabled = false; }
 }
 async function onSubmit(e) {
@@ -354,6 +363,16 @@ async function onSubmit(e) {
       else { await store.submit({ type: 'edit', personId: r.id, fields, ...extra() }); toast(t('thanks', ADMIN_NAME)); }
       dirty = false;
       render(true);
+    });
+  } else if (f.id === 'addForm' && S.isAdmin && new FormData(f).get('mode') === 'link') {
+    const fd = new FormData(f), relation = String(fd.get('relation'));
+    const s = { of: r.id, relation, target: String(fd.get('target') || '') };
+    if (relation === 'child' && fd.get('coParent')) s.coParent = String(fd.get('coParent'));
+    await busy(btn, async () => {
+      await store.linkExisting(s);
+      dirty = false;
+      toast(t('linked'));
+      location.hash = '#/p/' + enc(r.id);
     });
   } else if (f.id === 'addForm') {
     const fd = new FormData(f), relation = String(fd.get('relation'));
@@ -393,6 +412,7 @@ function sheetHtml(id, step) {
   return `${head}<p class="lead">${esc(bornLine(p))}</p>
     <div class="sheet-acts"><a class="btn ghost" href="#/p/${enc(id)}" data-sheet="go">${t('openCard')}</a>
     <a class="btn ghost" href="#/add/${enc(id)}" data-sheet="go">+ ${t('addRelative')}</a>
+    ${S.isAdmin && p.boardPos ? `<button class="btn ghost" data-sheet="unpin">${t('resetPos')}</button>` : ''}
     ${canDel ? `<button class="btn danger" data-sheet="ask">${t('deletePerson')}</button>` : ''}
     <button class="btn ghost" data-sheet="close">${t('cancel')}</button></div>`;
 }
@@ -415,6 +435,7 @@ $('#sheet').addEventListener('click', async e => {
   const a = b.dataset.sheet;
   if (a === 'go' || a === 'close') d.close();
   else if (a === 'ask') openSheet(sheetId, 'confirm');
+  else if (a === 'unpin') await busy(b, async () => { await store.setBoardPos(sheetId, null); d.close(); toast(t('saved')); });
   else if (a === 'del') await busy(b, async () => {
     const id = sheetId;
     await store.deletePerson(id);
@@ -429,7 +450,8 @@ let press = null, eatClick = false;
 const cancelPress = () => { if (press) { clearTimeout(press.timer); press = null; } };
 main.addEventListener('pointerdown', e => {
   eatClick = false;
-  const c = e.target.closest('.card, .node');
+  // Sur le tableau blanc, l'appui long est géré par board.js (menu ou déplacement).
+  const c = e.target.closest('.card');
   if (!c || (e.pointerType === 'mouse' && e.button !== 0)) return;
   cancelPress();
   press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
@@ -452,6 +474,7 @@ main.addEventListener('contextmenu', e => {
   const c = e.target.closest('.card, .node');
   if (!c) return;
   e.preventDefault();
+  if (c.classList.contains('node') && $('.board')?.dataset.pressing) return;
   cancelPress();
   openSheet(cardId(c));
 });
@@ -499,6 +522,7 @@ main.addEventListener('input', e => {
 main.addEventListener('change', e => {
   if (e.target.id === 'om') { onlyMissing = e.target.checked; applyFilter(); }
   if (e.target.id === 'a_rel') toggleCo();
+  if (e.target.name === 'mode') { const link = e.target.value === 'link'; $('#linkPart').hidden = !link; $('#newPart').hidden = link; }
   if (e.target.id === 'importFile') doImport(e.target.files[0]);
 });
 window.addEventListener('hashchange', () => { render(true); window.scrollTo(0, 0); });

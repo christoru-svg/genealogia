@@ -137,6 +137,53 @@ export function planDelete(P, id) {
   return updates;
 }
 
+// Relie deux personnes déjà dans l'arbre. s = { of, relation, target, coParent? }.
+// Renvoie les mises à jour, ou lève une erreur : linkBad, parentsFull, alreadyLinked.
+export function planLink(P, s) {
+  const a = s.of, b = s.target, A = P[a], Bp = P[b];
+  if (!A || !Bp || a === b) throw new Error('linkBad');
+  const par = id => (P[id].parents || []).filter(x => P[x]);
+  const ancestors = id => { const seen = new Set(), st = [...par(id)]; while (st.length) { const x = st.pop(); if (!seen.has(x)) { seen.add(x); st.push(...par(x)); } } return seen; };
+  const updates = [];
+  const setParents = (id, add) => {
+    const cur = par(id), next = [...new Set([...cur, ...add.filter(x => x && P[x])])];
+    if (next.length === cur.length) throw new Error('alreadyLinked');
+    if (next.length > 2) throw new Error('parentsFull');
+    updates.push({ id, patch: { parents: next } });
+  };
+  if (s.relation === 'child') {
+    // b devient enfant de a (et de l'autre parent choisi).
+    if (ancestors(a).has(b)) throw new Error('linkBad');
+    setParents(b, [a, s.coParent]);
+  } else if (s.relation === 'parent') {
+    // b devient parent de a, et des frères et sœurs de a notés sans parents.
+    if (ancestors(b).has(a)) throw new Error('linkBad');
+    setParents(a, [b]);
+    const sib = new Set((A.siblings || []).filter(x => P[x]));
+    for (const [o, q] of Object.entries(P)) if ((q.siblings || []).includes(a)) sib.add(o);
+    sib.forEach(o => { if (o !== a && o !== b && !par(o).length) updates.push({ id: o, patch: { parents: [b] } }); });
+  } else if (s.relation === 'spouse' || s.relation === 'ex') {
+    if ((A.spouses || []).some(x => x.id === b) || (Bp.spouses || []).some(x => x.id === a)) throw new Error('alreadyLinked');
+    if (ancestors(a).has(b) || ancestors(b).has(a)) throw new Error('linkBad');
+    const kind = s.relation === 'ex' ? 'ex' : 'married';
+    updates.push({ id: a, patch: { spouses: [...(A.spouses || []), { id: b, kind }] } });
+    updates.push({ id: b, patch: { spouses: [...(Bp.spouses || []), { id: a, kind }] } });
+  } else if (s.relation === 'sibling') {
+    const pa = par(a), pb = par(b);
+    if (pa.length && pa.join() === pb.join()) throw new Error('alreadyLinked');
+    if ((A.siblings || []).includes(b) || (Bp.siblings || []).includes(a)) throw new Error('alreadyLinked');
+    if (ancestors(a).has(b) || ancestors(b).has(a)) throw new Error('linkBad');
+    // Si un seul des deux a des parents dans l'arbre, l'autre les reçoit ; sinon simple lien frère-sœur.
+    if (pa.length && !pb.length) updates.push({ id: b, patch: { parents: [...pa] } });
+    else if (pb.length && !pa.length) updates.push({ id: a, patch: { parents: [...pb] } });
+    else {
+      updates.push({ id: a, patch: { siblings: [...(A.siblings || []), b] } });
+      updates.push({ id: b, patch: { siblings: [...(Bp.siblings || []), a] } });
+    }
+  } else throw new Error('linkBad');
+  return updates;
+}
+
 export function randomCode() {
   const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   const b = new Uint32Array(8);
